@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>OnlyOffice Debug Test</title>
+    <style>
+        body { margin: 0; padding: 20px; font-family: monospace; font-size: 12px; }
+        #editor { height: 70vh; border: 1px solid #ccc; margin-top: 10px; }
+        #log { padding: 10px; background: #f0f0f0; max-height: 200px; overflow-y: auto; white-space: pre-wrap; }
+        .error { color: red; }
+        .success { color: green; }
+        .info { color: blue; }
+    </style>
+</head>
+<body>
+    <h3>OnlyOffice Debug Test</h3>
+    <div id="log">Starting...</div>
+    <div id="editor"></div>
+
+    <script>
+        const logDiv = document.getElementById('log');
+
+        function log(msg, type = 'info') {
+            const time = new Date().toLocaleTimeString();
+            const className = type === 'error' ? 'error' : type === 'success' ? 'success' : 'info';
+            logDiv.innerHTML += `<div class="${className}">[${time}] ${msg}</div>`;
+            logDiv.scrollTop = logDiv.scrollHeight;
+            console.log(`[${type}]`, msg);
+        }
+
+        async function main() {
+            try {
+                // Step 1: Login
+                log('Step 1: Logging in...');
+                const loginRes = await fetch('/api/auth/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username: 'admin', password: 'admin123' })
+                });
+                const loginData = await loginRes.json();
+                if (loginData.code !== 200) {
+                    log('Login failed: ' + loginData.message, 'error');
+                    return;
+                }
+                log('Login successful', 'success');
+                const token = loginData.data.token;
+
+                // Step 2: Get documents
+                log('Step 2: Getting documents...');
+                const docsRes = await fetch('/api/documents', {
+                    headers: { 'Authorization': 'Bearer ' + token }
+                });
+                const docsData = await docsRes.json();
+                if (!docsData.data || docsData.data.length === 0) {
+                    log('No documents found', 'error');
+                    return;
+                }
+                log('Found ' + docsData.data.length + ' documents', 'success');
+                const docId = docsData.data[0].id;
+                log('Using document ID: ' + docId);
+
+                // Step 3: Get editor config
+                log('Step 3: Getting editor config...');
+                const configRes = await fetch('/api/documents/' + docId + '/editor-config', {
+                    headers: { 'Authorization': 'Bearer ' + token }
+                });
+                const configData = await configRes.json();
+                if (configData.code !== 200) {
+                    log('Failed to get config: ' + configData.message, 'error');
+                    return;
+                }
+                log('Got editor config', 'success');
+                const config = configData.data;
+                log('documentServerUrl: ' + config.documentServerUrl);
+                log('documentType: ' + config.documentType);
+                log('document.url: ' + config.document.url.substring(0, 80) + '...');
+
+                // Step 4: Load OnlyOffice API
+                log('Step 4: Loading OnlyOffice API from ' + config.documentServerUrl + '/web-apps/apps/api/documents/api.js');
+                await new Promise((resolve, reject) => {
+                    if (window.DocsAPI) {
+                        log('DocsAPI already loaded', 'success');
+                        resolve();
+                        return;
+                    }
+                    const script = document.createElement('script');
+                    script.src = config.documentServerUrl + '/web-apps/apps/api/documents/api.js';
+                    script.onload = () => {
+                        log('OnlyOffice API script loaded', 'success');
+                        resolve();
+                    };
+                    script.onerror = (e) => {
+                        log('Failed to load OnlyOffice API: ' + e.type, 'error');
+                        reject(new Error('Script load failed'));
+                    };
+                    document.head.appendChild(script);
+                });
+
+                // Step 5: Check DocsAPI
+                log('Step 5: Checking DocsAPI...');
+                if (!window.DocsAPI) {
+                    log('DocsAPI not available after script load', 'error');
+                    return;
+                }
+                log('DocsAPI available: ' + typeof window.DocsAPI, 'success');
+                log('DocsAPI.DocEditor: ' + typeof window.DocsAPI.DocEditor);
+
+                // Step 6: Initialize editor
+                log('Step 6: Initializing DocEditor...');
+                const editorConfig = {
+                    document: config.document,
+                    documentType: config.documentType,
+                    editorConfig: config.editorConfig,
+                    token: config.token,
+                    type: 'desktop',
+                    height: '100%',
+                    width: '100%',
+                    events: {
+                        onAppReady: () => log('Event: onAppReady', 'success'),
+                        onReady: () => log('Event: onReady - Document loaded!', 'success'),
+                        onDocumentStateChange: (e) => log('Event: onDocumentStateChange - ' + JSON.stringify(e.data)),
+                        onError: (e) => log('Event: onError - ' + JSON.stringify(e.data), 'error'),
+                        onWarning: (e) => log('Event: onWarning - ' + JSON.stringify(e.data), 'error'),
+                        onInfo: (e) => log('Event: onInfo - ' + JSON.stringify(e.data)),
+                        onDownloadAs: (e) => log('Event: onDownloadAs'),
+                    }
+                };
+
+                log('Creating DocEditor with config keys: ' + Object.keys(editorConfig).join(', '));
+                const docEditor = new window.DocsAPI.DocEditor('editor', editorConfig);
+                log('DocEditor created: ' + typeof docEditor, 'success');
+
+            } catch (e) {
+                log('Error: ' + e.message + '\n' + e.stack, 'error');
+            }
+        }
+
+        main();
+    </script>
+</body>
+</html>
